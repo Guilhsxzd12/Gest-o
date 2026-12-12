@@ -1,0 +1,15 @@
+{
+  "name": "Videira Gestão",
+  "short_name": "Videira",
+  "lang": "pt-BR",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#e6ecf2",
+  "background_color": "#e9edf2",
+  "icons": [
+    {"src": "/icone-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "/icone-512.png", "sizes": "512x512", "type": "image/png"}
+  ]
+}
