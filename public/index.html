@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#e6ecf2">
+  <meta name="theme-color" content="#f7f3ee">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Videira Gestão">
@@ -15,41 +15,26 @@
   <script type="module" src="/app.mjs"></script>
 </head>
 <body>
-  <main id="login" class="wallpaper">
+  <main id="login">
     <section class="login-window" aria-labelledby="login-title">
-      <div class="window-title">
-        <img src="/icone-192.png" width="24" height="24" alt="">
+      <header class="login-brand">
+        <img src="/marca-videira.png" width="52" height="52" alt="">
         <h1 id="login-title">Videira Gestão</h1>
-      </div>
+      </header>
       <form id="credentials">
         <label for="user">Nome de usuário</label>
         <input id="user" name="user" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="80">
         <label for="password">Senha</label>
         <input id="password" name="password" type="password" autocomplete="current-password" required>
-        <button type="submit">Entrar</button>
+        <button class="primary" type="submit">Entrar</button>
         <p id="login-message" class="message" role="status" hidden></p>
       </form>
     </section>
   </main>
   <div id="system" hidden>
-    <header class="app-header">
-      <div class="window-title">
-        <img src="/icone-192.png" width="24" height="24" alt="">
-        <h1>Videira Gestão</h1>
-        <button id="sync" type="button" aria-label="Sincronizar agora">Atualizar</button>
-        <button id="logout" type="button">Sair</button>
-      </div>
-      <nav aria-label="Menu principal" id="nav">
-        <button data-page="inicio">Início</button>
-        <button data-page="produtos">Produtos</button>
-        <button data-page="clientes">Clientes</button>
-        <button data-page="vendas">Vendas</button>
-        <button data-page="shopee">SHOPEE</button>
-        <button data-page="empresa">Empresa</button>
-      </nav>
-    </header>
     <main id="workspace"></main>
-    <footer><span id="connection" role="status"></span></footer>
+    <footer class="sync-status"><span id="connection" role="status"></span></footer>
+    <nav aria-label="Menu principal" id="nav"></nav>
   </div>
   <dialog id="editor"></dialog>
 </body>

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {updateProduct,updateClient,updateShopee,shopeeConfig,shopeeCalc,
-  registerSale,reverseSale,settleSale,displayStatus,shopeeField} from '../public/gestao.mjs';
+  registerSale,reverseSale,settleSale,displayStatus,shopeeField,moveStock} from '../public/gestao.mjs';
 
 function base() {
   return {
@@ -83,4 +83,19 @@ test('venda a prazo fica pendente até o recebimento', () => {
   const paid = settleSale({...current,...sale},'1');
   assert.equal(paid.dados.Vendas['1'].Recebimento,'PAGO');
   assert.match(paid.dados.Vendas['1']['Recebido em'],/T00:00:00-03:00$/);
+});
+
+test('entrada e saída são idempotentes e registram o código compartilhado', () => {
+  const current = base();
+  const entry = moveStock(current,'1','Entrada',3,'Recebimento','entrada-1');
+  assert.equal(entry.produtos['1'].detalhes.Estoque,'11');
+  assert.deepEqual([entry.dados.Movimentos['1'].Produto,entry.dados.Movimentos['1'].Tipo,
+    entry.dados.Movimentos['1'].Quantidade],['1','Entrada','3']);
+  const updated = {...current,...entry};
+  assert.deepEqual(moveStock(updated,'1','Entrada',3,'Recebimento','entrada-1'),{});
+  const exit = moveStock(updated,'1','Saída',2,'Contagem','saida-1');
+  assert.equal(exit.produtos['1'].detalhes.Estoque,'9');
+  assert.equal(exit.dados.Movimentos['2'].Quantidade,'-2');
+  assert.throws(() => moveStock(updated,'1','Saída',12,'','saida-2'),/não cobre/);
+  assert.equal(current.produtos['1'].detalhes.Estoque,'8');
 });

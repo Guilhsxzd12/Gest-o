@@ -1,21 +1,29 @@
 import {signIn, restore, logout, readCatalog, saveCatalog} from './supabase.mjs';
+import {icon} from './icons.mjs';
 import {
-  money, num, number, round, date, decimal, dataRows, displayStatus, isProduct, emptyShopee, shopeeField,
+  money, num, number, round, date, dateLocal, decimal, dataRows, displayStatus, isProduct, emptyShopee, shopeeField,
   shopeeCalc, shopeeConfig, updateProduct, updateClient, updateShopee, paymentModes, saleAmounts, registerSale,
-  reverseSale, deliverSale, settleSale,
+  reverseSale, settleSale, moveStock,
 } from './gestao.mjs';
 
 const $ = selector => document.querySelector(selector);
 const workspace = $('#workspace');
 const editor = $('#editor');
 const pages = {
-  inicio:'Início', produtos:'Pesquisa de Produtos', clientes:'Cadastro de Clientes', vendas:'Gerenciamento de notas de venda',
-  shopee:'SHOPEE • Simulador de preços', empresa:'Dados da empresa',
+  inicio:'Início', produtos:'Produtos', produto:'Produto', clientes:'Clientes', vendas:'Histórico de vendas',
+  shopee:'Shopee', empresa:'Perfil', outros:'Outros', fornecedores:'Fornecedores',
 };
+const tabs = [
+  ['inicio','Início','home'], ['produtos','Produtos','box'], ['vendas','Histórico','history'],
+  ['outros','Outros','grid'], ['empresa','Perfil','user'],
+];
 let snapshot;
 let syncing;
 let saving = false;
 let active = 'inicio';
+let productId = '';
+let hideTotals = false;
+let movementHistory = false;
 const filter = {};
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
   '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;',
@@ -26,8 +34,11 @@ const match = (query, ...values) => {
   return values.some(value => clean(value).includes(clean(query.trim())));
 };
 const feature = (key, caption, style = '') => `<button class="${style}" type="button" data-action="${key}">${esc(caption)}</button>`;
+const iconButton = (key, label, glyph) => `<button class="icon-button" type="button" data-action="${esc(key)}" aria-label="${esc(label)}">${icon(glyph)}</button>`;
+const badge = (glyph, tone = 'rose') => `<span class="icon-badge ${tone}">${icon(glyph)}</span>`;
 const statusTag = value => `<span class="status" data-state="${esc(value)}">${esc(value)}</span>`;
 const company = () => dataRows(snapshot,'Empresa')[0] || {};
+const companyName = () => company()['Nome fantasia'] || 'Videira Vinhoteca';
 const products = () => Object.entries(snapshot.produtos).filter(([,p]) => isProduct(p))
   .sort((a,b) => sortText(a[0],b[0]));
 const clients = () => dataRows(snapshot,'Clientes').sort((a,b) => sortText(a.Nome,b.Nome));
@@ -38,7 +49,9 @@ const currentDate = () => new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',
 function report(text, error = false) {
   const node = $('#connection');
   node.textContent = text;
-  node.classList.toggle('message',error);
+  node.classList.toggle('is-error',error);
+  const profile = $('#profile-connection');
+  if (profile) profile.textContent = text;
 }
 
 function loginView() {
@@ -107,13 +120,12 @@ $('#credentials').addEventListener('submit', async event => {
   finally { button.disabled = false; }
 });
 
-$('#logout').addEventListener('click', () => {
+function signOut() {
   const exit = () => { logout(); loginView(); loginMessage(''); };
   if (syncing) syncing.finally(exit);
   else exit();
-});
+}
 
-$('#sync').addEventListener('click', pull);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && snapshot && !editor.open) void pull();
 });
@@ -122,22 +134,33 @@ setInterval(() => {
 }, 8000);
 
 function route(next) {
-  active = Object.hasOwn(pages,next) ? next : 'inicio';
-  if (location.hash.slice(1) !== active) history.pushState(null,'','#' + active);
+  const previous = location.hash.slice(1);
+  const detailRoute = next.startsWith('produto/');
+  productId = '';
+  if (detailRoute) {
+    try { productId = decodeURIComponent(next.slice(8)); } catch { /* Use the catalog instead. */ }
+  }
+  if (detailRoute) active = productId ? 'produto' : 'produtos';
+  else active = Object.hasOwn(pages,next) && next !== 'produto' ? next : 'inicio';
+  const hash = productId ? 'produto/' + encodeURIComponent(productId) : active;
+  if (previous !== hash) history.pushState(null,'','#' + hash);
   if (snapshot) render();
+  if (previous !== hash) window.scrollTo(0,0);
 }
 window.addEventListener('popstate', () => route(location.hash.slice(1)));
+$('#nav').innerHTML = tabs.map(([key,label,glyph]) =>
+  `<button type="button" data-page="${key}">${icon(glyph)}<span>${label}</span></button>`).join('');
 $('#nav').addEventListener('click', event => {
   const button = event.target.closest('[data-page]');
   if (button) route(button.dataset.page);
 });
 
 function screen(content) {
-  workspace.innerHTML = `<section class="screen"><header class="title-strip"><h2>${esc(pages[active])}</h2></header>${content}</section>`;
+  workspace.innerHTML = `<section class="screen"><header class="page-head"><h1>${pages[active]}</h1></header>${content}</section>`;
 }
 
 function search(value) {
-  return `<label class="search">Pesquisar<input id="search" type="search" value="${esc(value)}" autocomplete="off"></label>`;
+  return `<label class="search">${icon('search')}<input aria-label="Pesquisar" id="search" type="search" value="${esc(value)}" autocomplete="off" placeholder="Pesquisar"></label>`;
 }
 function table(headers, rows, empty) {
   return rows.length ? `<div class="table-scroll"><table><thead><tr>${headers.map(label => `<th scope="col">${label}</th>`).join('')}</tr></thead>
@@ -146,24 +169,70 @@ function table(headers, rows, empty) {
 const info = cells => `<div class="info">${cells.map(([label,value]) => `<div><small>${esc(label)}</small><strong>${esc(value)}</strong></div>`).join('')}</div>`;
 
 function render() {
+  $('#system').dataset.page = active;
+  const tab = ({produto:'produtos', clientes:'outros', shopee:'outros', fornecedores:'outros'})[active] || active;
   for (const button of $('#nav').querySelectorAll('button')) {
-    if (button.dataset.page === active) button.setAttribute('aria-current','page');
+    if (button.dataset.page === tab) button.setAttribute('aria-current','page');
     else button.removeAttribute('aria-current');
   }
-  const view = {inicio:home, produtos:productsPage, clientes:clientsPage, vendas:salesPage, shopee:shopeePage, empresa:companyPage};
+  const view = {inicio:home, produtos:productsPage, produto:productPage, clientes:clientsPage, fornecedores:suppliersPage,
+    vendas:salesPage, shopee:shopeePage, empresa:companyPage, outros:otherPage};
   view[active]();
 }
 
+function toolsList(items) {
+  return `<div class="card tools-list">${items.map(([action,label,detail,glyph,tone]) =>
+    `<button type="button" data-action="${action}">${badge(glyph,tone)}<span><strong>${label}</strong>${detail ? `<small>${detail}</small>` : ''}</span>${icon('next')}</button>`).join('')}</div>`;
+}
+
 function home() {
-  const name = company()['Nome fantasia'] || 'Videira Vinhoteca';
-  workspace.innerHTML = `<section class="screen wallpaper"><header class="title-strip"><h2>${esc(name)}</h2></header>
-  <div class="home-inner">
-    <fieldset class="company"><legend>Empresa</legend>${info([['Produtos',products().length],['Clientes',clients().length],['Vendas',sales().length]])}</fieldset>
-    <fieldset class="quick"><legend>Menu Rápido</legend><div class="quick-buttons">
-      ${Object.entries({produtos:'Produtos',clientes:'Clientes',vendas:'Vendas',nova:'Nova venda',shopee:'Shopee',empresa:'Empresa'})
-        .map(([id,label]) => feature(id === 'nova' ? 'sale-new' : 'go:' + id,label)).join('')}
-    </div></fieldset>
-  </div></section>`;
+  const today = dateLocal().slice(0,10);
+  const todaySales = sales().filter(row => row['Situação'] === 'Concluída' && Number.isFinite(Date.parse(row.Data)) &&
+    dateLocal(new Date(row.Data)).slice(0,10) === today);
+  const totals = ['Total','Resultado'].map(key => hideTotals ? '••••' :
+    money(todaySales.reduce((sum,row) => sum + number(row[key]),0)));
+  const shortcuts = [
+    ['sale-new','Nova venda','cart','rose'], ['product-new','Adicionar produto','plus','gold'], ['go:produtos','Produtos','box','green'],
+    ['stock-in','Entrada de estoque','in','green'], ['stock-out','Saída de estoque','out','rose'], ['go:vendas','Histórico','history','plum'],
+    ['go:clientes','Clientes','users','plum'], ['go:fornecedores','Fornecedores','shop','gold'], ['go:shopee','Shopee','tag','rose'],
+  ];
+  workspace.innerHTML = `<section class="screen">
+    <header class="brand-head">
+      <img src="/marca-videira.png" width="42" height="42" alt="">
+      <h1>${esc(companyName())}</h1>${iconButton('sync','Sincronizar agora','sync')}
+    </header>
+    <div class="content home-content">
+      <section class="daily" aria-labelledby="daily-title">
+        <div class="daily-head"><div><span>${esc(new Intl.DateTimeFormat('pt-BR',{day:'numeric',month:'long',timeZone:'America/Sao_Paulo'}).format(new Date()))}</span>
+          <h2 id="daily-title">Resumo de hoje</h2></div>
+          <button class="glass" type="button" data-action="toggle-totals" aria-pressed="${hideTotals}">${icon(hideTotals ? 'eye' : 'hide')}${hideTotals ? 'Mostrar' : 'Ocultar'}</button></div>
+        <dl class="daily-values">
+          <div><dt>${icon('wallet')} Faturamento</dt><dd>${totals[0]}</dd></div>
+          <div><dt>${icon('trend')} Resultado</dt><dd>${totals[1]}</dd></div>
+        </dl>
+      </section>
+      <section class="page-section">
+        <h2>Acesso rápido</h2>
+        <div class="card shortcuts">${shortcuts.map(([action,label,glyph,tone]) =>
+          `<button type="button" data-action="${action}">${badge(glyph,tone)}<span>${label}</span></button>`).join('')}</div>
+      </section>
+      <section class="page-section"><h2>Ferramentas</h2>
+        ${toolsList([
+          ['stock-low','Estoque baixo','Produtos no limite de estoque','alert','gold'],
+          ['go:shopee','Simulador Shopee','Preços, taxas e valores a receber','tag','rose'],
+          ['go:empresa','Dados da empresa','','user','plum'],
+        ])}
+      </section>
+    </div>
+  </section>`;
+}
+
+function otherPage() {
+  screen(`<div class="content">${toolsList([
+    ['go:clientes','Clientes','','users','plum'], ['go:fornecedores','Fornecedores','','shop','gold'],
+    ['go:shopee','Shopee','Simulador de preços','tag','rose'], ['stock-low','Estoque baixo','','alert','gold'],
+    ['go:empresa','Dados da empresa','','user','green'],
+  ])}</div>`);
 }
 
 function filteredPage(actions, renderRows, options = '') {
@@ -179,23 +248,174 @@ function filteredPage(actions, renderRows, options = '') {
   refresh();
 }
 
+const wineValue = (d,key) => d[key] || ({'Família':d['Tipo de vinho'], Marca:d.Fabricante, Subgrupo:d.Uva})[key] || '';
+const lowStock = d => number(d.Estoque) <= number(d['Estoque mínimo']);
+const productFilter = () => filter.produtos ||= {term:'', state:'', order:'recent', family:''};
+const stockFilters = [['','Todos os produtos'],['active','Ativos'],['inactive','Inativos'],['low','Estoque baixo']];
+const productOrder = [['recent','Mais recentes'],['name','Nome A–Z'],['stock','Menor estoque']];
+const catalogCard = ([id,p]) => {
+  const d = p.detalhes;
+  const balance = number(d.Estoque);
+  return `<li><button type="button" class="card product-card" data-action="product:${esc(id)}">
+    <span class="product-content"><strong>${esc(p.nome)}</strong>
+      <small>Cód. ${esc(id)}${wineValue(d,'Família') ? ' · ' + esc(wineValue(d,'Família')) : ''}${d.Ativo === 'Rever' ? ' · Em revisão' : d.Ativo !== 'Sim' ? ' · Inativo' : ''}</small>
+      <span class="card-price">${money(number(p.preco))}<small>Custo ${money(number(d.Custo))}</small></span>
+    </span>
+    <span class="stock-count${lowStock(d) ? ' stock-low' : ''}"><strong>${num(balance)}</strong><small>${esc(d.Unidade || 'UN')}</small></span>
+    ${icon('next')}
+  </button></li>`;
+};
+
 function productsPage() {
-  filteredPage(feature('product-new','Novo produto','primary'), ({term}) =>
-    table(['Código','Descrição','Estoque','Preço','Situação'], products()
-      .filter(([id,p]) => match(term,id,p.nome,p.detalhes.EAN,p.detalhes.NCM))
-      .map(([id,p]) => {
-        const status = p.detalhes.Ativo === 'Sim' && number(p.detalhes.Estoque) > 0 ? 'ATIVO' : 'INATIVO';
-        return `<tr tabindex="0" data-action="product:${esc(id)}"><td>${esc(id)}</td><td class="name">${esc(p.nome)}</td>
-        <td class="right">${num(number(p.detalhes.Estoque))}</td><td class="right">${money(number(p.preco))}</td><td>${statusTag(status)}</td></tr>`;
-      }), 'Nenhum produto encontrado.'));
+  const state = productFilter();
+  screen(`<div class="content product-catalog">
+    <div class="catalog-tools">
+      <div class="catalog-control catalog-order">${icon('sort')}<select name="order" aria-label="Ordenar produtos">${optionsFor(productOrder)}</select>${icon('next')}</div>
+      <button type="button" data-action="product-filter" class="catalog-control">${icon('filter')}Filtros${state.state || state.family ? '<span class="filter-dot"></span>' : ''}</button>
+    </div>
+    ${search(state.term)}
+    <div id="catalog-totals" class="catalog-totals"></div>
+    <ul class="catalog-list" id="catalog-results" aria-label="Lista de produtos"></ul>
+    <div class="catalog-add"><button class="primary" type="button" data-action="product-new">${icon('plus')}Adicionar produto</button></div>
+  </div>`);
+  const order = workspace.querySelector('select[name=order]');
+  const input = $('#search');
+  order.value = state.order;
+  input.placeholder = 'Buscar por nome, código ou EAN';
+  const refresh = () => {
+    const rows = products().filter(([id,p]) => {
+      const d = p.detalhes;
+      const matchesState = !state.state || (state.state === 'active' && d.Ativo === 'Sim') ||
+        (state.state === 'inactive' && d.Ativo !== 'Sim') || (state.state === 'low' && d.Ativo === 'Sim' && lowStock(d));
+      return matchesState && (!state.family || wineValue(d,'Família') === state.family) && match(state.term,id,p.nome,d.EAN,d.NCM,d.Marca);
+    }).sort(([a,p],[b,q]) => {
+      if (state.order === 'name') return sortText(p.nome,q.nome);
+      if (state.order === 'stock') return number(p.detalhes.Estoque) - number(q.detalhes.Estoque) || sortText(p.nome,q.nome);
+      return sortText(q.detalhes.Cadastro || '',p.detalhes.Cadastro || '') || sortText(b,a);
+    });
+    const units = rows.reduce((total,[,p]) => total + number(p.detalhes.Estoque),0);
+    const cost = rows.reduce((total,[,p]) => total + number(p.detalhes.Estoque) * number(p.detalhes.Custo),0);
+    $('#catalog-totals').innerHTML = `<span><strong>${rows.length}</strong> ${rows.length === 1 ? 'produto' : 'produtos'}</span>
+      <span><strong>${num(units)}</strong> ${units === 1 ? 'unidade' : 'unidades'}</span><span><strong>${money(cost)}</strong> em estoque</span>`;
+    $('#catalog-results').innerHTML = rows.length ? rows.map(catalogCard).join('') : '<li class="card empty">Nenhum produto encontrado.</li>';
+  };
+  input.addEventListener('input', () => { state.term = input.value; refresh(); });
+  order.addEventListener('change', () => { state.order = order.value; refresh(); });
+  refresh();
 }
+
+function productFilters() {
+  const state = productFilter();
+  const families = [...new Set(products().map(([,p]) => wineValue(p.detalhes,'Família')).filter(Boolean))].sort(sortText);
+  const form = openEditor('Filtrar produtos', `${select('Situação','state',stockFilters)}
+    ${select('Família','family',[['','Todas as famílias'],...families.map(name => [name,name])])}`,
+  values => {
+    state.state = draftText(values,'state');
+    state.family = draftText(values,'family');
+  }, 'Aplicar filtros');
+  form.elements.state.value = state.state;
+  form.elements.family.value = state.family;
+}
+
+const attributes = [['País','País'],['Bodega','Marca'],['Família','Família'],['Uva','Subgrupo'],['Safra','Safra'],['Região','Região']];
+const cardHeading = (label,glyph,tone = '') => `<h2 class="card-heading">${badge(glyph,tone)}${label}</h2>`;
+const keyValues = pairs => `<dl class="key-values">${pairs.map(([label,value]) =>
+  `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>`;
+
+function productPage() {
+  const id = productId;
+  const p = snapshot.produtos[id];
+  if (!p || !isProduct(p)) {
+    screen(`<div class="content"><p class="card empty">Produto indisponível.</p>${feature('go:produtos','Voltar aos produtos')}</div>`);
+    return;
+  }
+  const d = p.detalhes;
+  const balance = number(d.Estoque);
+  const isActive = d.Ativo === 'Sim';
+  const rows = dataRows(snapshot,'Movimentos').filter(row => row.Produto === id || row['Código'] === id)
+    .sort((a,b) => number(b.Id) - number(a.Id)).slice(0,12);
+  const note = d['Observações'];
+  const details = attributes.map(([name,key]) => [name,wineValue(d,key)]).filter(([,value]) => value);
+  workspace.innerHTML = `<section class="screen product-detail">
+    <header class="sub-head">
+      ${iconButton('go:produtos','Voltar aos produtos','back')}<span>Ficha do produto</span>
+      ${iconButton('product-edit:' + id,'Editar produto','edit')}
+    </header>
+    <div class="content vgroup">
+      <section class="card detail-identity">
+        <p class="eyebrow">Produto ${esc(id)}</p><h1>${esc(p.nome)}</h1>
+        <div class="identity-meta">
+          <div>${icon('barcode')}<small>EAN</small><strong>${esc(d.EAN || '—')}</strong></div>
+          <div>${icon('alert')}<small>Estoque mínimo</small><strong>${num(number(d['Estoque mínimo']))} ${esc(d.Unidade || 'UN')}</strong></div>
+        </div>
+        <div class="state-line"><span><span class="state-dot${isActive ? ' active' : ''}"></span>
+          <strong>${isActive ? 'Ativo' : d.Ativo === 'Rever' ? 'Em revisão' : 'Inativo'}</strong></span>
+          <button class="switch" type="button" role="switch" aria-checked="${isActive}" aria-label="Produto ativo" data-action="product-state:${esc(id)}"></button></div>
+      </section>
+      <section class="card detail-card">
+        ${cardHeading('Preços','tag','green')}
+        ${keyValues([['Preço de venda',money(number(p.preco))],['Custo do produto',money(number(d.Custo))],
+          ['Custo de embalagem',money(number(d['Embalagem unitária']))]])}
+      </section>
+      ${details.length ? `<section class="card detail-card">${cardHeading('Atributos','grid','plum')}${keyValues(details)}</section>` : ''}
+      ${d.NCM || d.PIS || d['Volume ml'] || note ? `<section class="card detail-card">
+        ${cardHeading('Mais detalhes','note','gold')}
+        ${keyValues([['NCM',d.NCM],['PIS',d.PIS],['Volume',number(d['Volume ml']) ? num(number(d['Volume ml'])) + ' ml' : '']].filter(([,value]) => value))}
+        ${note ? `<p class="product-note">${esc(note)}</p>` : ''}
+      </section>` : ''}
+      <section class="card detail-card">
+        ${cardHeading('Histórico de movimentações','history','rose')}
+        ${rows.length ? `<ul class="movement-list">${rows.map(row => {
+          const qty = number(row.Quantidade);
+          return `<li><div><strong>${esc(row.Tipo)}</strong><small>${esc(date(row.Data))}</small></div>
+            <span class="${qty > 0 ? 'positive' : 'negative'}">${qty > 0 ? '+' : ''}${num(qty)}</span></li>`;
+        }).join('')}</ul>` : '<p class="empty">Nenhuma movimentação registrada.</p>'}
+      </section>
+    </div>
+    <div class="detail-actions"><div><small>Em estoque</small><strong>${num(balance)} <span>${esc(d.Unidade || 'UN')}</span></strong></div>
+      <button type="button" class="primary" data-action="stock-change:${esc(id)}">${icon('sort')}Entrada / Saída</button></div>
+  </section>`;
+}
+
+async function toggleProductState(id) {
+  if (saving) return;
+  const before = snapshot.produtos[id];
+  if (!before) return;
+  const control = workspace.querySelector('button[role=switch]');
+  control.disabled = true;
+  const next = before.detalhes.Ativo === 'Sim' ? 'Não' : 'Sim';
+  try {
+    await save(current => updateProduct(current,id,before,{...before, detalhes:{Ativo:next}}));
+    if (active === 'produto' && productId === id) render();
+  } catch { /* save() displays the error. */ }
+  finally { control.disabled = false; }
+}
+
 function clientsPage() {
   filteredPage(feature('client-new','Novo cliente','primary'), ({term}) =>
     table(['Código','Nome','Telefone'], clients().filter(c => match(term,c.Id,c.Nome,c.Telefone,c.Email))
       .map(c => `<tr tabindex="0" data-action="client:${esc(c.Id)}"><td>${esc(c.Id)}</td><td class="name">${esc(c.Nome)}</td><td>${esc(c.Telefone)}</td></tr>`),
     'Nenhum cliente encontrado.'));
 }
+function suppliersPage() {
+  filteredPage('',({term}) => table(['Nome','Telefone','E-mail'], dataRows(snapshot,'Fornecedores')
+    .filter(row => match(term,row.Nome,row.Telefone,row.Email)).sort((a,b) => sortText(a.Nome,b.Nome))
+    .map(row => `<tr><td class="name">${esc(row.Nome)}</td><td>${esc(row.Telefone)}</td><td>${esc(row.Email)}</td></tr>`),
+  'Nenhum fornecedor encontrado.'));
+}
 function salesPage() {
+  const panels = `<div class="history-tabs" aria-label="Tipo de histórico">
+    <button type="button" data-action="history-sales" aria-pressed="${!movementHistory}">Vendas</button>
+    <button type="button" data-action="history-stock" aria-pressed="${movementHistory}">Estoque</button>
+  </div>`;
+  if (movementHistory) {
+    screen(`<div class="content vgroup">${panels}<section class="card detail-card">${cardHeading('Movimentações recentes','history','gold')}
+      ${table(['Produto','Movimento','Unidades','Data'], dataRows(snapshot,'Movimentos').sort((a,b) => number(b.Id) - number(a.Id)).slice(0,60)
+        .map(row => `<tr><td class="name">${esc(row.Nome)}</td><td>${esc(row.Tipo)}</td>
+        <td class="right">${num(number(row.Quantidade))}</td><td>${esc(date(row.Data))}</td></tr>`),
+      'Nenhuma movimentação registrada.')}</section></div>`);
+    return;
+  }
   const options = `<label>Situação<select id="state-filter" aria-label="Situação da venda">
     ${[['','Todas'],['CANCELADA','CANCELADA'],['DEVOLVIDA','DEVOLVIDA'],['ENTREGUE','ENTREGUE']]
       .map(([id,name]) => `<option value="${id}">${name}</option>`).join('')}
@@ -205,6 +425,7 @@ function salesPage() {
       (!state || displayStatus(s) === state) && match(term,code(s),s.Cliente,s.Pagamento,s.Recebimento))
       .map(s => `<tr tabindex="0" data-action="sale:${esc(s.Id)}"><td>${esc(code(s))}</td><td class="name">${esc(s.Cliente)}</td>
       <td class="right">${money(number(s.Total))}</td><td>${statusTag(displayStatus(s))}</td><td>${esc(date(s.Data))}</td></tr>`), 'Nenhuma nota encontrada.'), options);
+  workspace.querySelector('.content').insertAdjacentHTML('afterbegin',panels);
 }
 function shopeePage() {
   filteredPage(feature('shopee-add','Adicionar produtos','primary'), ({term}) =>
@@ -217,8 +438,14 @@ function shopeePage() {
 }
 function companyPage() {
   const c = company();
-  screen(`<div class="content">${info(['Nome fantasia','Razão social','CNPJ','Telefone','Email','Endereço','Cidade','UF']
-    .map(key => [key,c[key] || '—']))}</div>`);
+  screen(`<div class="content vgroup">
+    <section class="card detail-card">
+      <div class="profile-head"><img src="/marca-videira.png" width="48" height="48" alt=""><div>
+        <h2>${esc(companyName())}</h2><p id="profile-connection">${esc($('#connection').textContent)}</p></div></div>
+      ${keyValues(['Razão social','CNPJ','Telefone','Email','Endereço','Cidade','UF'].filter(key => c[key]).map(key => [key,c[key]]))}
+    </section>
+    ${toolsList([['sync','Sincronizar agora','','sync','green'],['logout','Sair da conta','','logout','rose']])}
+  </div>`);
 }
 
 function field(label,key,value='',properties='') {
@@ -231,11 +458,13 @@ function textarea(label,key,value='') { return `<label>${esc(label)}<textarea na
 const draftText = (form,key) => String(form.get(key) ?? '').trim();
 const quantity = (val,label) => decimal(val,{digits:0,max:10000000,label});
 
-function openEditor(title, markup, submit, caption = 'Salvar', actions = '') {
+function openEditor(title, markup, submit, caption = 'Salvar', actions = '', layout = '') {
   if (editor.open) editor.close();
-  editor.innerHTML = `<form><header class="title-strip modal-title"><h2 id="dialog-title">${esc(title)}</h2></header>
+  editor.className = layout;
+  editor.innerHTML = `<form><header class="modal-title"><button type="button" class="icon-button" data-close aria-label="Voltar" autofocus>${icon('back')}</button>
+    <h2 id="dialog-title">${esc(title)}</h2></header>
     <div class="dialog-body vgroup">${markup}<p class="message" role="status" hidden></p></div>
-    <div class="dialog-actions">${actions}<button type="button" data-close>Sair</button>
+    <div class="dialog-actions">${actions}
     ${submit ? `<button class="primary" type="submit">${esc(caption)}</button>` : ''}</div></form>`;
   editor.setAttribute('aria-labelledby','dialog-title');
   const form = editor.querySelector('form');
@@ -268,15 +497,35 @@ function productEditor(id) {
   const before = id ? snapshot.produtos[id] : null;
   if (id && !before) return;
   const d = before?.detalhes || {};
-  const numeric = (form,key,max,digits) => String(decimal(form.get(key),{label:key,max,digits}));
-  const form = openEditor(id ? 'Produto ' + id : 'Novo produto', `
-    ${field('Descrição','name',before?.nome,'required maxlength="220"')}
-    <div class="two">${field('EAN','ean',d.EAN,'inputmode="numeric" maxlength="14"')}${field('NCM','ncm',d.NCM,'inputmode="numeric" maxlength="10"')}
-    ${field('PIS','pis',d.PIS,'inputmode="numeric" maxlength="3"')}${amount('Estoque','stock',d.Estoque)}
-    ${amount('Preço de venda (R$)','price',before?.preco)}${amount('Custo do produto (R$)','cost',d.Custo)}
-    ${amount('Embalagem (R$)','pack',d['Embalagem unitária'])}${amount('Outros custos (R$)','other',d['Outros custos unitários'])}
-    ${amount('Volume (ml)','ml',d['Volume ml'])}
-    ${select('Situação','active',[['Sim','ATIVO'],['Não','INATIVO'],['Rever','REVER']])}</div>`,
+  const numeric = (form,key,label,max,digits) => String(decimal(form.get(key),{label,max,digits}));
+  const attributeFields = attributes.filter(([,key]) => key !== 'Família');
+  const section = (title,glyph,tone,body) => `<section class="card form-card">${cardHeading(title,glyph,tone)}<div class="vgroup">${body}</div></section>`;
+  const units = [...new Set(['UN','GF','CX','LT','KG',d.Unidade].filter(Boolean))];
+  const form = openEditor(id ? 'Editar produto' : 'Novo produto', `
+    ${section('Detalhes do produto','box','rose',`
+      ${field('Nome do produto','name',before?.nome,'required maxlength="220"')}
+      <div class="two">${field('Código interno','code',id || 'Automático','readonly')}
+       ${field('EAN','ean',d.EAN,'inputmode="numeric" maxlength="14"')}</div>
+      ${field('Família','family',wineValue(d,'Família'),'maxlength="90"')}
+      ${amount('Preço de custo (R$)','cost',d.Custo)}
+    `)}
+    ${section('Preço de venda','tag','green',`
+      ${amount('Preço base (R$)','price',before?.preco)}
+      <div class="margin-estimate" id="product-margin">${icon('trend')}<span></span></div>
+      <div class="two">${amount('Embalagem (R$)','pack',d['Embalagem unitária'])}
+      ${amount('Outros custos (R$)','other',d['Outros custos unitários'])}</div>
+    `)}
+    ${section('Estoque e unidades','ruler','gold',`
+      <div class="two">${amount('Estoque','stock',d.Estoque)}${amount('Estoque mínimo','minimum',d['Estoque mínimo'])}
+      ${select('Unidade','unit',units.map(unit => [unit,unit]))}${amount('Volume (ml)','ml',d['Volume ml'])}</div>
+      ${select('Situação','active',[['Sim','Ativo'],['Não','Inativo'],['Rever','Em revisão']])}
+    `)}
+    ${section('Atributos','grid','plum',`<div class="two">
+      ${attributeFields.map(([label,key],i) => field(label,'attribute' + i,wineValue(d,key),'maxlength="90"')).join('')}</div>`)}
+    ${section('Mais detalhes','note','gold',`<div class="two">
+      ${field('NCM','ncm',d.NCM,'inputmode="numeric" maxlength="10"')}${field('PIS','pis',d.PIS,'inputmode="numeric" maxlength="3"')}
+      </div>${textarea('Observações','notes',d['Observações'])}`)}
+    `,
     async values => {
       const name = draftText(values,'name');
       const ncm = draftText(values,'ncm').replaceAll('.','');
@@ -284,13 +533,58 @@ function productEditor(id) {
       if (!name) throw new Error('Informe a descrição.');
       if (ncm && !/^\d{8}$/.test(ncm)) throw new Error('Informe um NCM com 8 dígitos.');
       if (ean && !/^\d{1,14}$/.test(ean)) throw new Error('Use apenas números no EAN.');
-      const attributes = {EAN:ean,NCM:ncm,PIS:draftText(values,'pis'),Estoque:String(quantity(values.get('stock'),'Estoque')),
-        Custo:numeric(values,'cost',100000000,2), 'Embalagem unitária':numeric(values,'pack',1000000,4),
-        'Outros custos unitários':numeric(values,'other',1000000,4),'Volume ml':numeric(values,'ml',10000000,3),Ativo:draftText(values,'active')};
-      const price = numeric(values,'price',100000000,2);
-      await save(current => updateProduct(current,id,before,{nome:name, preco:price,detalhes:attributes}));
-    });
+      const details = {EAN:ean,NCM:ncm,PIS:draftText(values,'pis'),Estoque:String(quantity(values.get('stock'),'Estoque')),
+        'Estoque mínimo':String(quantity(values.get('minimum'),'Estoque mínimo')), Unidade:draftText(values,'unit'),
+        Custo:numeric(values,'cost','Preço de custo',100000000,2),
+        'Embalagem unitária':numeric(values,'pack','Embalagem',1000000,4),
+        'Outros custos unitários':numeric(values,'other','Outros custos',1000000,4),
+        'Volume ml':numeric(values,'ml','Volume',10000000,3),Ativo:draftText(values,'active'),Observações:draftText(values,'notes')};
+      for (const [key,value] of [['Família',draftText(values,'family')],
+        ...attributeFields.map(([,key],i) => [key,draftText(values,'attribute' + i)])]) {
+        if (value !== wineValue(d,key)) details[key] = value;
+      }
+      const price = numeric(values,'price','Preço de venda',100000000,2);
+      await save(current => updateProduct(current,id,before,{nome:name, preco:price,detalhes:details}));
+    }, 'Salvar alterações', '', 'product-editor');
   form.elements.active.value = d.Ativo || 'Sim';
+  form.elements.unit.value = d.Unidade || 'UN';
+  const preview = () => {
+    const target = form.querySelector('#product-margin');
+    try {
+      const base = decimal(form.elements.price.value);
+      const cost = decimal(form.elements.cost.value);
+      const gross = round(base - cost);
+      target.querySelector('span').textContent = 'Margem bruta ' + money(gross) + (base ? ' (' + num(round(gross/base*100)) + '%)' : '');
+      target.classList.toggle('negative',gross < 0);
+    } catch { target.querySelector('span').textContent = 'Confira os valores de custo e venda.'; }
+  };
+  form.elements.price.addEventListener('input',preview);
+  form.elements.cost.addEventListener('input',preview);
+  preview();
+}
+
+function stockEditor(direction, id) {
+  const available = products();
+  const product = id ? snapshot.produtos[id] : null;
+  const operationId = crypto.randomUUID();
+  const productField = product
+    ? field('Produto','productName',product.nome,'readonly')
+    : select('Produto','product',[['','Selecione o produto'],...available.map(([key,p]) => [key,key + ' · ' + p.nome])]);
+  const form = openEditor(direction ? direction + ' de estoque' : 'Movimentar estoque', `
+    ${productField}${direction ? '' : select('Movimento','direction',[['Entrada','Entrada'],['Saída','Saída']])}
+    ${amount('Quantidade','qty')}${field('Observações','notes','','maxlength="250"')}
+    <p class="movement-balance"><span>Estoque atual</span><strong>—</strong></p>`, async values => {
+      const code = id || draftText(values,'product');
+      const qty = quantity(values.get('qty'),'Quantidade');
+      const type = direction || draftText(values,'direction');
+      await save(current => moveStock(current,code,type,qty,draftText(values,'notes'),operationId));
+    }, 'Confirmar movimento');
+  const refresh = () => {
+    const p = product || snapshot.produtos[form.elements.product?.value];
+    form.querySelector('.movement-balance strong').textContent = p ? num(number(p.detalhes.Estoque)) : '—';
+  };
+  form.elements.product?.addEventListener('change',refresh);
+  refresh();
 }
 
 function clientEditor(id) {
@@ -511,7 +805,15 @@ function act(key) {
   const action = divider < 0 ? key : key.slice(0,divider);
   const id = divider < 0 ? undefined : key.slice(divider+1);
   const methods = {
-    go:route, product:productEditor, 'product-new':productEditor, client:clientEditor, 'client-new':clientEditor,
+    go:route, product:id => route('produto/' + encodeURIComponent(id)),
+    'product-new':() => productEditor(), 'product-edit':productEditor, 'product-filter':productFilters,
+    'product-state':toggleProductState, 'stock-change':id => stockEditor('',id),
+    'stock-in':() => stockEditor('Entrada'), 'stock-out':() => stockEditor('Saída'),
+    'stock-low':() => { productFilter().state = 'low'; route('produtos'); },
+    'history-sales':() => { movementHistory = false; render(); },
+    'history-stock':() => { movementHistory = true; render(); },
+    'toggle-totals':() => { hideTotals = !hideTotals; render(); },
+    sync:pull, logout:signOut, client:clientEditor, 'client-new':clientEditor,
     sale:saleView, 'sale-new':saleEditor, shopee:key => shopeeEditor([key]), 'shopee-add':shopeePicker,
   };
   methods[action]?.(id);

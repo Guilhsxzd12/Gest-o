@@ -93,7 +93,7 @@ export function updateProduct(snapshot, code, baseline, draft) {
     detail.Confirmado = 'true';
     detail['Precificação automática'] = 'Não';
     detail['Taxa padrão'] = 'Dinheiro';
-    detail.Unidade = 'UN';
+    detail.Unidade ||= 'UN';
   } else if (price !== previous.preco) {
     detail['Precificação automática'] = 'Não';
   }
@@ -126,6 +126,26 @@ export function updateClient(snapshot, code, baseline, draft) {
     row[key] = value;
   }
   return changed ? {dados} : {};
+}
+
+export function moveStock(snapshot, code, type, quantity, note, operationId) {
+  const product = snapshot.produtos[code];
+  if (!product || !isProduct(product)) throw new Error('Produto indisponível no catálogo.');
+  if (!['Entrada','Saída'].includes(type) || !Number.isSafeInteger(quantity) || quantity < 1)
+    throw new Error('Informe uma quantidade inteira maior que zero.');
+  if (operationId && dataRows(snapshot,'Movimentos').some(row => row['Operação mobile'] === operationId)) return {};
+  const delta = type === 'Entrada' ? quantity : -quantity;
+  const balance = number(product.detalhes.Estoque) + delta;
+  if (balance < 0) throw new Error('O estoque atual não cobre esta saída.');
+  if (balance > 10000000) throw new Error('O estoque excede a quantidade permitida.');
+  const produtos = structuredClone(snapshot.produtos);
+  const dados = structuredClone(snapshot.dados);
+  produtos[code].detalhes.Estoque = String(balance);
+  addRow(dados,'Movimentos',{
+    Data:dateLocal(), Produto:code, Código:code, Nome:product.nome, Quantidade:String(delta),
+    Tipo:type, Observações:note, 'Operação mobile':operationId,
+  });
+  return {produtos,dados};
 }
 
 export function updateShopee(snapshot, selections, settings) {
