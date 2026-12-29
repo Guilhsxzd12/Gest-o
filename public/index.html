@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f7f3ee">
+  <meta name="theme-color" content="#f8f6f2">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Videira Gestão">
@@ -16,25 +16,35 @@
 </head>
 <body>
   <main id="login">
-    <section class="login-window" aria-labelledby="login-title">
-      <header class="login-brand">
-        <img src="/marca-videira.png" width="52" height="52" alt="">
-        <h1 id="login-title">Videira Gestão</h1>
-      </header>
-      <form id="credentials">
-        <label for="user">Nome de usuário</label>
-        <input id="user" name="user" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="80">
-        <label for="password">Senha</label>
-        <input id="password" name="password" type="password" autocomplete="current-password" required>
-        <button class="primary" type="submit">Entrar</button>
-        <p id="login-message" class="message" role="status" hidden></p>
-      </form>
-    </section>
+    <div class="login-layout">
+      <div class="login-cover" aria-hidden="true"></div>
+      <section class="login-window" aria-labelledby="login-title">
+        <header class="login-brand">
+          <img class="brand-mark" src="/marca-videira.png" width="54" height="54" alt="">
+          <span>Videira Vinhoteca</span>
+        </header>
+        <h1 id="login-title">Entrar no Videira Gestão</h1>
+        <form id="credentials">
+          <label for="user">Nome de usuário</label>
+          <input id="user" name="user" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="80">
+          <label for="password">Senha</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required>
+          <button class="primary" type="submit">Entrar</button>
+          <p id="login-message" class="message" role="status" hidden></p>
+        </form>
+      </section>
+    </div>
   </main>
   <div id="system" hidden>
+    <aside class="app-menu">
+      <div class="sidebar-brand">
+        <img class="brand-mark" src="/marca-videira.png" width="46" height="46" alt="">
+        <div><strong>Videira Gestão</strong><small>Videira Vinhoteca</small></div>
+      </div>
+      <nav aria-label="Menu principal" id="nav"></nav>
+      <footer class="sync-status"><span id="connection" role="status"></span></footer>
+    </aside>
     <main id="workspace"></main>
-    <footer class="sync-status"><span id="connection" role="status"></span></footer>
-    <nav aria-label="Menu principal" id="nav"></nav>
   </div>
   <dialog id="editor"></dialog>
 </body>

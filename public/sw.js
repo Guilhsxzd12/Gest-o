@@ -1,6 +1,6 @@
-const version = 'videira-shell-v2';
+const version = 'videira-shell-v3';
 const shell = ['/', '/index.html', '/app.css', '/app.mjs', '/gestao.mjs', '/supabase.mjs',
-  '/manifest.webmanifest', '/marca-videira.png', '/icons.mjs', '/icone-180.png', '/icone-192.png', '/icone-512.png'];
+  '/manifest.webmanifest', '/marca-videira.png', '/videira-ambiente.webp', '/icons.mjs', '/icone-180.png', '/icone-192.png', '/icone-512.png'];
 const paths = new Set(shell);
 self.addEventListener('install', event => event.waitUntil(caches.open(version).then(cache => cache.addAll(shell))));
 self.addEventListener('activate', event => event.waitUntil(caches.keys().then(names =>

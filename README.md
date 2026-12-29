@@ -1,6 +1,6 @@
 # Videira Gestão para iPhone
 
-Web app instalável no iOS, com a interface clássica do Videira adaptada ao toque. O projeto é independente do executável do Windows.
+Web app instalável no iOS, com a identidade da Videira Vinhoteca, navegação flutuante no celular e menu lateral em telas maiores. O projeto é independente do executável do Windows.
 
 ## Vercel
 
